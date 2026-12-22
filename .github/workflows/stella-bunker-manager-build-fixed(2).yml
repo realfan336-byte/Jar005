@@ -1,0 +1,85 @@
+name: Build Stella Bunker Manager
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stella-bunker-manager-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Fabric 1.21.5 mod
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # The source ZIP has a top-level stella-bunker-manager/ directory.
+      # This also supports projects whose Gradle files are already at repo root.
+      - name: Locate Gradle project
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT_DIR="$(find . -type f -name build.gradle -not -path '*/.gradle/*' -printf '%h\n' | head -n 1)"
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Could not find build.gradle. Extract the source ZIP into the repository."
+            find . -maxdepth 4 -type f | sort | head -200
+            exit 1
+          fi
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Found Gradle project in: $PROJECT_DIR"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle 8.12
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify project files
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f build.gradle
+          test -f settings.gradle
+          test -f gradle.properties
+          test -f src/main/resources/fabric.mod.json
+
+      - name: Compile mod
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle clean build --no-daemon --stacktrace --console=plain
+
+      - name: Prepare distributable JAR
+        working-directory: ${{ env.PROJECT_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          shopt -s nullglob
+          for file in build/libs/*.jar; do
+            case "$(basename "$file")" in
+              *-sources.jar|*-dev.jar|*-javadoc.jar) continue ;;
+            esac
+            cp "$file" dist/
+          done
+          test -n "$(find dist -maxdepth 1 -name '*.jar' -print -quit)"
+          ls -lh dist
+
+      - name: Upload compiled mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stella-Bunker-Manager-MC-1.21.5
+          path: ${{ env.PROJECT_DIR }}/dist/*.jar
+          if-no-files-found: error
+          retention-days: 30
