@@ -1,0 +1,68 @@
+name: Build Stella Bunker Manager
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stella-bunker-manager-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Fabric 1.21.5 mod
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Gradle 8.12
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12'
+
+      - name: Verify project files
+        run: |
+          test -f build.gradle
+          test -f settings.gradle
+          test -f gradle.properties
+          test -f src/main/resources/fabric.mod.json
+
+      - name: Compile mod
+        run: gradle clean build --no-daemon --stacktrace --console=plain
+
+      - name: Prepare distributable JAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          shopt -s nullglob
+          for file in build/libs/*.jar; do
+            case "$(basename "$file")" in
+              *-sources.jar|*-dev.jar|*-javadoc.jar) continue ;;
+            esac
+            cp "$file" dist/
+          done
+          test -n "$(find dist -maxdepth 1 -name '*.jar' -print -quit)"
+          ls -lh dist
+
+      - name: Upload compiled mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stella-Bunker-Manager-MC-1.21.5
+          path: dist/*.jar
+          if-no-files-found: error
+          retention-days: 30
